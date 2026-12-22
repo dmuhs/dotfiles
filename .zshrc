@@ -1,327 +1,151 @@
-# ==============================================================================
-# Universal .zshrc without all the clutter.
-# ==============================================================================
-# Targets: macOS, WSL2, Kali Linux, hosted VPS
-# Structure: shell behavior → display → tool integration → local overrides
-#
-# Optional dependencies (loaded if present, silently skipped if not):
-#
-#   zsh-syntax-highlighting — colors commands as you type (red = invalid)
-#     macOS:  brew install zsh-syntax-highlighting
-#     Debian: apt install zsh-syntax-highlighting
-#
-#   zsh-autosuggestions — ghost text suggestions from history
-#     macOS:  brew install zsh-autosuggestions
-#     Debian: apt install zsh-autosuggestions
-#
-#   asdf — universal version manager (replaces nvm, sdkman, etc.)
-#     https://asdf-vm.com/guide/getting-started.html
-#
-#   keychain — persistent SSH agent across sessions (Linux only)
-#     Debian: apt install keychain
-#
-# Machine-specific config (NVM, Android SDK, JAVA_HOME, etc.) goes in
-# ~/.zshlocal which is sourced at the very end and should NOT be synced.
-# ==============================================================================
+# Universal .zshrc for macOS, Linux and WSL2. Optional tools are listed in README.md.
+# Machine-specific config belongs in ~/.zshlocal, which is sourced last.
 
+setopt autocd               # type a directory name to cd into it
+setopt interactivecomments  # allow comments on the command line
+setopt nonomatch            # pass unmatched globs through as-is, like bash
+setopt numericglobsort      # sort file2 before file10
 
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ SHELL BEHAVIOR                                                             │
-# │ How zsh interprets input. These are safe defaults with no side effects.    │
-# └────────────────────────────────────────────────────────────────────────────┘
+PROMPT_EOL_MARK=''          # no trailing % after output without a newline
+WORDCHARS='_-'              # keep foo-bar_baz as one word for ctrl+arrow/ctrl+w
 
-# ------------------------------------------------------------------------------
-# Core options
-# ------------------------------------------------------------------------------
-setopt autocd              # type a directory name to cd into it
-setopt interactivecomments # allow # comments in interactive shell
-setopt promptsubst         # allow variable/command expansion in prompt string
-setopt numericglobsort     # sort filenames with numbers naturally (1, 2, 10)
-setopt nonomatch           # pass failed globs through as literals (like bash)
-setopt globdots            # tab completion includes dotfiles without typing .
-
-PROMPT_EOL_MARK=""         # suppress the trailing % on partial output lines
-WORDCHARS='_-'             # ctrl+arrow treats - and _ as word boundaries
-
-# ------------------------------------------------------------------------------
-# History
-# ------------------------------------------------------------------------------
-# History file grows up to 1M entries. Duplicates are removed aggressively.
-# Commands prefixed with a space are not recorded (useful for secrets).
 HISTFILE=~/.zsh_history
 HISTSIZE=1000000
 SAVEHIST=1000000
-setopt share_history            # sync history across all open terminals instantly
-setopt hist_ignore_all_dups     # when adding a dupe, remove the older entry
-setopt hist_expire_dups_first   # expire dupes first when trimming to SAVEHIST
-setopt hist_ignore_space        # commands starting with space are private
-setopt hist_verify              # show expanded history command before executing
-setopt hist_reduce_blanks       # strip extra whitespace before saving
-setopt hist_save_no_dups        # don't write duplicate entries to the file
+setopt share_history        # sync across open terminals
+setopt extended_history     # keep timestamps when the file is rewritten
+setopt hist_ignore_all_dups # keep only the latest copy of a command
+setopt hist_save_no_dups
+setopt hist_ignore_space    # leading space = don't record (secrets!)
+setopt hist_reduce_blanks
+setopt hist_verify          # show the expanded !! before running it
 
-alias history="history 0"       # show full history (default only shows last 16)
+alias history='history -i 0'  # everything, with timestamps
 
-# Arrow up/down search history filtered by what you've already typed.
-# Type "ssh" then press up — cycles through previous ssh commands only.
-# Multiple keycodes are bound because terminals disagree on what arrow keys send:
-#   ^[[A/^[[B  = normal mode (most terminals)
-#   ^[OA/^[OB  = application mode (some terminals activate this automatically)
-#   $terminfo  = whatever your terminal actually reports (most portable)
-autoload -U up-line-or-beginning-search down-line-or-beginning-search
+bindkey -e  # emacs mode. Must come first: with EDITOR=vim, zsh starts in vi mode.
+
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
 zle -N up-line-or-beginning-search
 zle -N down-line-or-beginning-search
-bindkey "^[[A" up-line-or-beginning-search
-bindkey "^[[B" down-line-or-beginning-search
-bindkey "^[OA" up-line-or-beginning-search
-bindkey "^[OB" down-line-or-beginning-search
-[[ -n "$terminfo[kcuu1]" ]] && bindkey "$terminfo[kcuu1]" up-line-or-beginning-search
-[[ -n "$terminfo[kcud1]" ]] && bindkey "$terminfo[kcud1]" down-line-or-beginning-search
 
-# ------------------------------------------------------------------------------
-# Completion
-# ------------------------------------------------------------------------------
-# IMPORTANT: Anything that adds to fpath (completion directories) MUST go
-# before the compinit call below. If you add a new tool with completions,
-# add its fpath entry here, not after compinit — otherwise the completions
-# won't be available until the next shell session.
-
-[ -d ~/.cache ] || mkdir -p ~/.cache
-
-# Register completion directories for tools that may be installed
-[ -d "$HOME/.asdf/completions" ] && fpath=($HOME/.asdf/completions $fpath)
-[ -d "/opt/homebrew/share/zsh/site-functions" ] && fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
-
-autoload -Uz compinit
-# Performance: only rebuild the completion dump once per day.
-# compinit -C skips the security check and reuses the cached dump.
-# The (#qN.mh+24) glob matches if the file is older than 24 hours.
-setopt extendedglob
-if [[ -n ~/.cache/zcompdump(#qN.mh+24) ]]; then
-    compinit -d ~/.cache/zcompdump
-else
-    compinit -C -d ~/.cache/zcompdump
-fi
-unsetopt extendedglob          # disable — extendedglob makes ^ and # special
-                               # in patterns, which breaks things like git log HEAD^
-
-zstyle ':completion:*' menu select                             # arrow-key menu
-zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'     # case-insensitive
-zstyle ':completion:*' completer _expand _complete
-zstyle ':completion:*' use-compctl false                       # disable legacy system
-zstyle ':completion:*' rehash true                             # pick up new binaries
-
-# ------------------------------------------------------------------------------
-# Key bindings
-# ------------------------------------------------------------------------------
-# Uses emacs mode (ctrl+a = beginning, ctrl+e = end, ctrl+w = delete word, etc.)
-# If you prefer vi mode, change -e to -v — but many bindings below assume emacs.
-bindkey -e
-bindkey ' ' magic-space                        # expand !! and !$ on space
-bindkey '^[[3~' delete-char                    # delete key
-bindkey '^[[1;5C' forward-word                 # ctrl + right arrow
-bindkey '^[[1;5D' backward-word                # ctrl + left arrow
-bindkey '^[[H' beginning-of-line               # home
-bindkey '^[[F' end-of-line                     # end
-
-
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ DISPLAY                                                                    │
-# │ What the shell looks like — prompt, colors, aliases.                       │
-# └────────────────────────────────────────────────────────────────────────────┘
-
-# ------------------------------------------------------------------------------
-# Prompt
-# ------------------------------------------------------------------------------
-# Format: 13:37:42 user@host ~/path (venv) (branch) $
-#
-# - Timestamp: always visible for retroactive pentest logging
-# - user@host: identifies which machine you're on (important for remote sessions)
-# - Virtualenv: shown in cyan when a Python venv is active
-# - Git branch: yellow = clean, red = dirty (uncommitted changes)
-# - $: green after successful command, red after failure
-#
-# Performance notes:
-# - Git info is computed in a precmd hook (not a subshell in the prompt string)
-# - GIT_OPTIONAL_LOCKS=0 prevents lock contention with concurrent git processes
-# - git diff --quiet exits on first difference (faster than git status --porcelain
-#   which scans the entire tree and formats output)
-
-VIRTUAL_ENV_DISABLE_PROMPT=1   # we handle virtualenv display ourselves
-
-_prompt_venv=""
-_prompt_git=""
-
-_prompt_precmd() {
-    # Virtualenv
-    if [ -n "$VIRTUAL_ENV" ]; then
-        _prompt_venv=" %F{cyan}($(basename "$VIRTUAL_ENV"))%f"
-    else
-        _prompt_venv=""
-    fi
-
-    # Git branch + dirty state
-    local branch
-    branch=$(GIT_OPTIONAL_LOCKS=0 git symbolic-ref --short HEAD 2>/dev/null)
-    if [ -n "$branch" ]; then
-        if ! GIT_OPTIONAL_LOCKS=0 git diff --quiet 2>/dev/null \
-            || ! GIT_OPTIONAL_LOCKS=0 git diff --cached --quiet 2>/dev/null \
-            || [[ -n "$(GIT_OPTIONAL_LOCKS=0 git ls-files --others --exclude-standard -- ':/*' 2>/dev/null | head -1)" ]]; then
-            _prompt_git=" %F{red}(${branch})%f"
-        else
-            _prompt_git=" %F{yellow}(${branch})%f"
-        fi
-    else
-        _prompt_git=""
-    fi
+# Terminals disagree on what these keys send, so bind every common variant.
+_bind_keys() {
+    local widget=$1 key
+    for key in "${@:2}"; do bindkey "$key" "$widget"; done
 }
+_bind_keys up-line-or-beginning-search   '^[[A' '^[OA'          # up: history by prefix
+_bind_keys down-line-or-beginning-search '^[[B' '^[OB'          # down
+_bind_keys beginning-of-line             '^[[H' '^[OH' '^[[1~'  # home
+_bind_keys end-of-line                   '^[[F' '^[OF' '^[[4~'  # end
+_bind_keys delete-char                   '^[[3~'                # delete
+_bind_keys forward-word                  '^[[1;5C'              # ctrl+right
+_bind_keys backward-word                 '^[[1;5D'              # ctrl+left
+_bind_keys magic-space                   ' '                    # expand !! on space
+_bind_keys reverse-menu-complete         '^[[Z'                 # shift+tab: previous match
+unfunction _bind_keys
 
-autoload -Uz add-zsh-hook
-add-zsh-hook precmd _prompt_precmd
+# (N/) drops directories that don't exist. Later lines take priority.
+typeset -U path fpath  # no duplicates
 
-PROMPT='%F{245}%*%f %F{blue}%n@%m%f %F{green}%~%f${_prompt_venv}${_prompt_git} %(?.%F{green}.%F{red})$%f '
+path=(${ASDF_DATA_DIR:-$HOME/.asdf}/shims(N/) $path)
+path=(~/.local/bin(N/) $path)
 
-# ------------------------------------------------------------------------------
-# Colors and aliases
-# ------------------------------------------------------------------------------
-# Detect GNU vs BSD ls for correct color flag
-if ls --color=auto / &>/dev/null; then
-    alias ls='ls --color=auto'             # GNU ls (Linux)
+# Must be set before compinit.
+fpath=(
+    /opt/homebrew/share/zsh/site-functions(N/)
+    ${ASDF_DATA_DIR:-$HOME/.asdf}/completions(N/)
+    $fpath
+)
+
+# A full compinit is slow, so run it once a day and trust the cache (-C) otherwise.
+autoload -Uz compinit
+mkdir -p ~/.cache
+_zcompdump=~/.cache/zcompdump
+_stale_zcompdump=($_zcompdump(N.mh+24))  # empty unless older than 24 hours
+if (( $#_stale_zcompdump )); then
+    compinit -d $_zcompdump
+    touch $_zcompdump  # compinit doesn't, if nothing changed
 else
-    alias ls='ls -G'                       # BSD ls (macOS)
+    compinit -C -d $_zcompdump
 fi
+unset _zcompdump _stale_zcompdump
 
+_comp_options+=(globdots)  # complete dotfiles, without making `rm *` match them
+zstyle ':completion:*' completer _expand _complete
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'  # case-insensitive
+zstyle ':completion:*' menu select
+zstyle ':completion:*' rehash true                         # find new binaries
+zstyle ':completion:*' use-compctl false
+
+# Prompt: 13:37:42 user@host ~/path (venv) (branch) $
+setopt promptsubst
+VIRTUAL_ENV_DISABLE_PROMPT=1  # we show it ourselves
+
+_update_prompt() {
+    # :gs/%/%%/ escapes %, which is special in prompts.
+    _prompt_venv=${VIRTUAL_ENV:+" %F{cyan}(${VIRTUAL_ENV:t:gs/%/%%/})%f"}
+    _prompt_git=''
+
+    local -x GIT_OPTIONAL_LOCKS=0  # don't get in the way of other git processes
+    local ref color=yellow
+    ref=$(git symbolic-ref --short HEAD 2>/dev/null) ||
+        ref=$(git log -1 --no-show-signature --format=@%h 2>/dev/null) ||
+        return 0
+    [[ -n $(git status --porcelain 2>/dev/null | head -1) ]] && color=red
+    _prompt_git=" %F{$color}(${ref:gs/%/%%/})%f"
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _update_prompt
+
+PROMPT='%F{245}%*%f %F{blue}%n@%m%f %F{green}%~%f'
+PROMPT+='${_prompt_venv}${_prompt_git} %(?.%F{green}.%F{red})$%f '
+
+if ls --color=auto / &>/dev/null; then
+    alias ls='ls --color=auto'
+else
+    alias ls='ls -G'  # older macOS
+fi
 alias ll='ls -lh'
 alias la='ls -lAh'
 alias grep='grep --color=auto'
 
-# Colored man pages via less escape codes
-export LESS_TERMCAP_mb=$'\E[1;31m'         # begin blink
-export LESS_TERMCAP_md=$'\E[1;36m'         # begin bold
-export LESS_TERMCAP_me=$'\E[0m'            # end mode
-export LESS_TERMCAP_so=$'\E[01;33m'        # begin standout (search highlight)
-export LESS_TERMCAP_se=$'\E[0m'            # end standout
-export LESS_TERMCAP_us=$'\E[1;32m'         # begin underline
-export LESS_TERMCAP_ue=$'\E[0m'            # end underline
-
-# Use LS_COLORS for completion menu coloring (Linux only — macOS uses LSCOLORS)
-if command -v dircolors &>/dev/null; then
+if (( $+commands[dircolors] )); then
     eval "$(dircolors -b)"
-    zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+    zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
 fi
 
+# Man page colors
+export GROFF_NO_SGR=1  # groff 1.23+ ignores the rest without this
+export LESS_TERMCAP_md=$'\e[1;36m'  # bold
+export LESS_TERMCAP_me=$'\e[0m'
+export LESS_TERMCAP_so=$'\e[1;33m'  # standout (search matches)
+export LESS_TERMCAP_se=$'\e[0m'
+export LESS_TERMCAP_us=$'\e[1;32m'  # underline
+export LESS_TERMCAP_ue=$'\e[0m'
 
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ ENVIRONMENT                                                                │
-# │ Editor, locale, and other exported variables used by external programs.    │
-# └────────────────────────────────────────────────────────────────────────────┘
+export EDITOR=vim
+export GPG_TTY=$TTY  # lets gpg ask for the passphrase when signing commits
 
-export EDITOR='vim'
-export LANG='en_US.UTF-8'
-
-# Only force LC_ALL if the locale exists. On minimal VPS images where the
-# locale hasn't been generated, setting LC_ALL causes warnings from many tools.
+# Minimal servers often lack en_US, and setting a missing locale causes warnings.
 if locale -a 2>/dev/null | grep -qi 'en_US.utf-*8'; then
-    export LC_ALL='en_US.UTF-8'
-fi
-
-# Fix GPG signing in Git (gpg needs to know the current tty)
-export GPG_TTY=$(tty)
-
-
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ TOOL INTEGRATION                                                           │
-# │ SSH agent, version managers, PATH. All conditional — nothing breaks if     │
-# │ the tool isn't installed.                                                  │
-# └────────────────────────────────────────────────────────────────────────────┘
-
-# ------------------------------------------------------------------------------
-# SSH agent
-# ------------------------------------------------------------------------------
-# Goal: type your SSH key passphrase once per session, not on every git/ssh op.
-#
-# macOS:   system agent handles it — just load saved passphrases from keychain.
-# Linux:   keychain (if installed) persists agent across logins and terminals.
-# Fallback: manual ssh-agent with env file for cross-terminal persistence.
-#           Keys expire after 1 hour for security on shared/remote hosts.
-
-if [[ "$(uname)" == "Darwin" ]]; then
-    ssh-add --apple-load-keychain 2>/dev/null
-elif command -v keychain &>/dev/null; then
-    _ssh_keys=()
-    for _f in ~/.ssh/id_*(N); do
-        [[ "$_f" == *.pub ]] && continue
-        _ssh_keys+=("$_f")
-    done
-    if (( ${#_ssh_keys} )); then
-        eval "$(keychain --eval --quiet --nogui "${_ssh_keys[@]}" 2>/dev/null)"
-    fi
-    unset _ssh_keys _f
+    export LANG=en_US.UTF-8
 else
-    _ssh_agent_env="$HOME/.ssh/agent-env"
-    if [ -f "$_ssh_agent_env" ]; then
-        . "$_ssh_agent_env" >/dev/null
-        kill -0 "$SSH_AGENT_PID" 2>/dev/null || unset SSH_AGENT_PID
-    fi
-    if [ -z "$SSH_AGENT_PID" ]; then
-        eval "$(ssh-agent -s -t 3600)" >/dev/null
-        echo "export SSH_AUTH_SOCK=$SSH_AUTH_SOCK" > "$_ssh_agent_env"
-        echo "export SSH_AGENT_PID=$SSH_AGENT_PID" >> "$_ssh_agent_env"
-        chmod 600 "$_ssh_agent_env"
-        ssh-add 2>/dev/null
-    fi
-    unset _ssh_agent_env
+    export LANG=C.UTF-8
 fi
 
-# ------------------------------------------------------------------------------
-# asdf version manager
-# ------------------------------------------------------------------------------
-# Replaces nvm, sdkman, and language-specific version managers.
-# Completions are registered in the Completion section above (before compinit).
-# This block only sources the main asdf script to make the command available.
-if [ -f "$HOME/.asdf/asdf.sh" ]; then
-    . "$HOME/.asdf/asdf.sh"
-elif [ -d "/opt/homebrew/opt/asdf" ]; then
-    . /opt/homebrew/opt/asdf/libexec/asdf.sh
-fi
+# Fuzzy ctrl+r (history), ctrl+t (files) and alt+c (cd). Needs fzf 0.48+.
+# Errors are hidden because it complains in shells without a terminal.
+(( $+commands[fzf] )) && source <(fzf --zsh 2>/dev/null) 2>/dev/null
 
-# ------------------------------------------------------------------------------
-# PATH
-# ------------------------------------------------------------------------------
-# Only adds directories that actually exist. Prepends to PATH so these take
-# priority over system versions. Add machine-specific paths in ~/.zshlocal.
-_add_to_path() { [ -d "$1" ] && PATH="$1:$PATH" }
+# Order matters: syntax highlighting must come last.
+for _plugin in zsh-autosuggestions zsh-syntax-highlighting; do
+    for _dir in /opt/homebrew/share /usr/local/share /usr/share; do
+        [[ -f $_dir/$_plugin/$_plugin.zsh ]] || continue
+        source $_dir/$_plugin/$_plugin.zsh
+        break
+    done
+done
+unset _plugin _dir
 
-_add_to_path "$HOME/.local/bin"
-
-export PATH
-
-unfunction _add_to_path
-
-
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ OPTIONAL PLUGINS                                                           │
-# │ Loaded if installed, silently skipped if not. Order matters:               │
-# │ autosuggestions first, syntax highlighting MUST be last.                   │
-# └────────────────────────────────────────────────────────────────────────────┘
-
-_source_if_exists() { [ -f "$1" ] && source "$1" }
-
-_source_if_exists /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-_source_if_exists /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-
-# Syntax highlighting MUST be the last plugin sourced — it wraps zle widgets
-# and will miss anything registered after it.
-_source_if_exists /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-_source_if_exists /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-
-unfunction _source_if_exists
-
-
-# ┌────────────────────────────────────────────────────────────────────────────┐
-# │ LOCAL OVERRIDES                                                            │
-# │ Machine-specific config that should NOT be synced across hosts.            │
-# │ Examples: NVM, JAVA_HOME, Android SDK, pnpm, SDKMAN, company VPN certs.    │
-# │ This MUST be the last thing sourced so it can override anything above.     │
-# └────────────────────────────────────────────────────────────────────────────┘
-
-[ -f ~/.zshlocal ] && source ~/.zshlocal
+# `if` rather than &&, so a missing file doesn't turn the first prompt red.
+if [[ -f ~/.zshlocal ]]; then source ~/.zshlocal; fi
